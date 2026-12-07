@@ -126,13 +126,13 @@ Not everything needs weekly refreshing, and refreshing the slow-moving streams w
 
 | Stream | Cadence | Why |
 |---|---|---|
-| Prices, technicals | Each weekday (Railway cron) | The point of the product |
-| Fundamentals, earnings dates | Each weekday (Railway cron) | Cheap, one call per ticker |
-| Option chains | Each weekday (Railway cron) | Quotes and IV move constantly |
-| Macro series, Treasury curve | Each weekday (Railway cron) | `macro.py` — market-priced only, no CPI/payrolls |
-| GICS sectors | Each weekday (Railway cron) | Yahoo assetProfile; themes can be single-sector |
-| Factor betas | Each weekday (Railway cron) | Needs hist + macro + data2 |
-| Pick-book backtest | Each weekday (Railway cron) | Buy-and-hold of *this week's* list vs SPY — not a walk-forward |
+| Prices, technicals | Each weekday (GitHub Actions cron) | The point of the product |
+| Fundamentals, earnings dates | Each weekday (GitHub Actions cron) | Cheap, one call per ticker |
+| Option chains | Each weekday (GitHub Actions cron) | Quotes and IV move constantly |
+| Macro series, Treasury curve | Each weekday (GitHub Actions cron) | `macro.py` — market-priced only, no CPI/payrolls |
+| GICS sectors | Each weekday (GitHub Actions cron) | Yahoo assetProfile; themes can be single-sector |
+| Factor betas | Each weekday (GitHub Actions cron) | Needs hist + macro + data2 |
+| Pick-book backtest | Each weekday (GitHub Actions cron) | Buy-and-hold of *this week's* list vs SPY — not a walk-forward |
 | Value-chain layers | **Monthly / on universe change** | Editorial `layers.json`; job carries last file |
 | Analyst coverage | Weekly, **manual/agent** | Job carries last file and dates the lag |
 | Insider Form 4 | Weekly, carried until the EDGAR screens are re-run | Cheap via EDGAR; scripts still assume /agent/workspace |
@@ -146,6 +146,6 @@ Not everything needs weekly refreshing, and refreshing the slow-moving streams w
 
 ## Delivery note
 
-The desk is a public static site on Vercel (`public/index.html` → `/`, `public/map.html` → `/map`, `public/backtest.html` → `/backtest`). Railway `job.py` publishes all three every Monday after a successful snapshot.
+The desk is a public static site on Vercel (`public/index.html` → `/`, `public/map.html` → `/map`, `public/backtest.html` → `/backtest`). `job.py` (GitHub Actions) publishes all three each weekday after a successful snapshot.
 
-Unattended runs write a mechanical strategy note from rating diffs and carry research JSON from Postgres. They email the digest — world headlines (`world.py`), a markets snapshot, then the desk — via `mailer.py` once `GMAIL_APP_PASSWORD` is set on Railway.
+Unattended runs write a mechanical strategy note from rating diffs and carry research JSON from Postgres. They email the digest — world headlines (`world.py`), a markets snapshot, then the desk — via `mailer.py` once `GMAIL_APP_PASSWORD` is set as a GitHub Actions secret.

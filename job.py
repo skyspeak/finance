@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Ten Themes job — runs each weekday after the US close (Railway cron 0 2 * * 2-6 UTC).
+"""Ten Themes job — runs each weekday after the US close (GitHub Actions cron 0 2 * * 2-6 UTC,
+.github/workflows/daily.yml).
 
 Fetches prices / fundamentals / technicals / options / macro, scores the universe,
 writes a Postgres snapshot, generates the desk + map HTML, and publishes public/ by
@@ -273,7 +274,7 @@ def weekly() -> None:
 
 def mail_digest() -> None:
     """Email this week's digest. Runs only after a successful publish; a mail failure
-    exits non-zero (visible in Railway) without marking the snapshot failed."""
+    exits non-zero (visible in GitHub Actions) without marking the snapshot failed."""
     import mailer
 
     if not mailer.configured():
@@ -288,6 +289,13 @@ def mail_digest() -> None:
         raise SystemExit(f"digest email failed: {e}")
 
 
+def _run_url() -> str:
+    repo, run = os.environ.get("GITHUB_REPOSITORY"), os.environ.get("GITHUB_RUN_ID")
+    if repo and run:
+        return f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/runs/{run}"
+    return "the terminal that ran job.py"
+
+
 def alert_failure(err: BaseException) -> None:
     """Best-effort heads-up when the daily job fails, so silence never means 'fine'."""
     try:
@@ -297,7 +305,7 @@ def alert_failure(err: BaseException) -> None:
             mailer.send(
                 f"Ten Themes daily job FAILED — {date.today()}",
                 f"The daily job stopped before publishing; the site still shows the previous run.\n\n"
-                f"Error: {str(err)[:1500]}\n\nLogs: Railway -> fortunate-healing -> finance -> Deployments.",
+                f"Error: {str(err)[:1500]}\n\nLogs: {_run_url()}",
                 to=os.environ.get("MAIL_TO") or "skyspeak@gmail.com",
             )
     except Exception:

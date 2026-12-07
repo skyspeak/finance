@@ -171,7 +171,7 @@ footer{{padding:26px 0;color:var(--mut);font-size:11.5px}}
 <p class="note"><b>Alignment.</b> Daily closes (CBOE delayed history) via <code>hist.json</code>, inner-joined to SPY and every pick with a full tape ({BT['n_days']} sessions, {BT['start']} to {BT['end']}).
 <b>Weights.</b> Model = inverse-vol sleeves with a 12% cap, renormalized to fully invested. Published keeps the {BT.get('cash')}% cash sleeve at a 0% return.
 <b>Sharpe.</b> Daily mean annualized minus 4%, divided by annualized daily vol.
-<b>Next.</b> Once Railway has more than one daily snapshot, this page can walk ratings forward instead of freezing this week's list.</p>
+<b>Next.</b> Once the database has more than one daily snapshot, this page can walk ratings forward instead of freezing this week's list.</p>
 </div></section>
 
 <footer><div class="wrap">Ten Themes · pick backtest · ratings {asof} · {len(BT['picks'])} picks · SPY benchmark · not investment advice</div></footer>

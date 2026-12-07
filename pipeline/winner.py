@@ -10,7 +10,7 @@ Rules (from the @gurgavin "Buying last year's winner" exhibits):
 Writes winner.json: the stock held now and its stop, the race for next January's pick
 (with a bootstrap estimate of who finishes the year first), and a 1997-to-date backtest.
 
-Data (all reachable from Railway):
+Data (all reachable from GitHub Actions):
   * winner_base_<year>.json - every member's Dec 31 close and that year's gain. Read from
     data/, then from the published site, else rebuilt from CBOE (slow, once a year in January)
     and written here so job.py publishes it next to the pages.
