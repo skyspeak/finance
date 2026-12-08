@@ -24,3 +24,5 @@ build/
 .turbo/
 .vite/
 /pipeline/.md_cache/
+
+*.dump

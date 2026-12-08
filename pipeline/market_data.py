@@ -1,6 +1,6 @@
 """Daily history in Yahoo v8 chart shape, from sources that work on cloud hosts.
 
-Yahoo rate-limits datacenter IPs (Railway gets 429 on every call), so the chart
+Yahoo rate-limits datacenter IPs (cloud hosts get 429 on every call), so the chart
 callers (prices.py, tech.py, macro.py) go through daily_chart() instead:
 
   1. CHART_CACHE file, if set (unchanged behaviour for replays)

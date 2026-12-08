@@ -1,0 +1,72 @@
+name: Daily job
+
+# Weekday run after the US close: 02:00 UTC Tue-Sat = 7pm PT / 10pm ET Mon-Fri
+# (an hour earlier in winter). GitHub may start scheduled runs a few minutes late.
+on:
+  schedule:
+    - cron: "0 2 * * 2-6"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "run = full fetch + publish + email; seed = load data/ into Postgres only; mailtest = send a test email"
+        required: true
+        default: run
+        type: choice
+        options: [run, seed, mailtest]
+      asof:
+        description: "Optional replay date (YYYY-MM-DD)"
+        required: false
+
+permissions:
+  contents: read
+  actions: write # keepalive below
+
+concurrency:
+  group: daily-job
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # Supabase Session pooler URI (pooler.supabase.com:5432). Runners have no IPv6,
+      # so the direct db.<ref>.supabase.co host does not resolve here.
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      # Fine-grained PAT, Contents read & write on skyspeak/industry only.
+      GITHUB_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
+      GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+      MAIL_FROM: ${{ vars.MAIL_FROM }}
+      MAIL_TO: ${{ vars.MAIL_TO }}
+      PUBLIC_URL: ${{ vars.PUBLIC_URL || 'https://ten-themes.vercel.app' }}
+      ASOF: ${{ inputs.asof }}
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Seed
+        if: inputs.mode == 'seed'
+        run: python3 job.py --seed
+
+      - name: Mail test
+        if: inputs.mode == 'mailtest'
+        run: python3 mailer.py --test
+
+      - name: Job
+        if: github.event_name == 'schedule' || inputs.mode == 'run'
+        run: python3 job.py
+
+      # GitHub turns off scheduled workflows in public repos after 60 days without a
+      # commit. The job publishes to a different repo, so re-enable this one each run.
+      - name: Keep schedule alive
+        if: always() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow enable daily.yml --repo "$GITHUB_REPOSITORY" || true

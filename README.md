@@ -2,7 +2,7 @@
 
 A daily (weekday) thematic equity + options research pipeline. Ten industry themes, 72 public tickers, 74 private-market competitors — scored into PICK / NEUTRAL / AVOID, sized into a model portfolio, and turned into defined-risk option trade tickets.
 
-**Stack:** Railway Postgres + a weekday cron worker (after each US close) run the pipeline. Vercel serves the public desk at [ten-themes.vercel.app](https://ten-themes.vercel.app), the macro map at [/map](https://ten-themes.vercel.app/map), and the grant map at [/grants](https://ten-themes.vercel.app/grants). Fetch scripts stay Python stdlib (Yahoo / CBOE / Treasury / EDGAR, no API keys). The job itself needs `psycopg` (`pip install -r requirements.txt`).
+**Stack:** Supabase Postgres + a weekday GitHub Actions job (after each US close) run the pipeline. Vercel serves the public desk at [ten-themes.vercel.app](https://ten-themes.vercel.app), the macro map at [/map](https://ten-themes.vercel.app/map), and the grant map at [/grants](https://ten-themes.vercel.app/grants). Fetch scripts stay Python stdlib (Yahoo / CBOE / Treasury / EDGAR, no API keys). The job itself needs `psycopg` (`pip install -r requirements.txt`).
 
 Data snapshot in `data/` is as of **2026-08-14** (market close), generated 2026-08-16.
 
@@ -39,9 +39,9 @@ The scripts read and write JSON in their working directory. To reproduce against
 
 ---
 
-## Daily on Railway (database + cron)
+## Daily on GitHub Actions (database on Supabase)
 
-Vercel cannot run this job (timeouts, no disk). Railway can: long-running Python, attached Postgres, cron that starts the container, runs `job.py`, exits.
+Vercel cannot run this job (timeouts, no disk). A scheduled GitHub Actions workflow can: `.github/workflows/daily.yml` checks out the repo, installs `requirements.txt`, runs `job.py` against Supabase Postgres, and exits. It is free for this volume (about 10 minutes a weekday).
 
 What the weekday job does:
 
@@ -58,13 +58,13 @@ It will **fail the deploy** if fewer than 60 prices come back or fewer than 8 op
 
 After a successful publish the job emails a digest **from stuymusty@gmail.com to skyspeak@gmail.com**: the week's top world, economy and tech stories (`pipeline/world.py` — 12 outlets' RSS, ranked by how many outlets carried each story), a markets snapshot, then the Ten Themes desk. A failed run sends a short alert instead, so no email means the job didn't run.
 
-**On Railway the mail goes through the brief app's HTTPS relay** (`MAIL_RELAY_URL` = https://brief-livid.vercel.app/api/relay-send, `MAIL_RELAY_SECRET` = a value also listed in brief's `EMAIL_RELAY_EXTRA_SECRETS` on Vercel). Railway blocks outbound SMTP on Free/Trial/Hobby plans — a direct Gmail SMTP attempt fails with `Network is unreachable`. The relay sends via brief's connected Gmail (`MAIL_RELAY_PREFER=gmail`, the default); set `MAIL_RELAY_PREFER=resend` to try Resend first.
-
-Off Railway (or on Railway Pro), Gmail SMTP with an **App Password** also works and doesn't expire (Google revokes it only on a password change or if 2-Step Verification is turned off):
+Mail goes out over **Gmail SMTP with an App Password**, which GitHub Actions allows (it does not block outbound SMTP the way Railway's cheaper plans did). An App Password doesn't expire; Google revokes it only on a password change or if 2-Step Verification is turned off:
 
 1. Signed in as stuymusty@gmail.com, open https://myaccount.google.com/apppasswords (2-Step Verification must be on), create one named `ten-themes`.
-2. Railway → fortunate-healing → finance → Variables: `GMAIL_APP_PASSWORD` = the 16 characters (spaces are fine).
-3. Test without waiting for the evening run: `railway ssh --service finance -- python3 mailer.py --test`.
+2. GitHub → skyspeak/finance → Settings → Secrets and variables → Actions: secret `GMAIL_APP_PASSWORD` = the 16 characters (spaces are fine).
+3. Test without waiting for the evening run: Actions → Daily job → Run workflow → mode `mailtest`.
+
+The brief app's HTTPS relay (`MAIL_RELAY_URL` + `MAIL_RELAY_SECRET`) still works if it is set, and takes priority over SMTP.
 
 `MAIL_TO` (comma-separated) and `MAIL_FROM` override the defaults. The Gmail API path (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`) also works, but only lasts if the OAuth consent screen is published to **Production** — in Testing, Google expires refresh tokens after 7 days.
 
@@ -80,17 +80,16 @@ A separate momentum page, not part of the theme scoring: each January buy the S&
 
 ### One-time setup
 
-1. Create a Railway project, attach **Postgres**, deploy this repo as a service (Dockerfile + `railway.toml`).
-2. Copy `.env.example` into Railway variables. `DATABASE_URL` is injected by the plugin. Add `GITHUB_TOKEN` — a fine-grained GitHub token with **Contents: read & write on `skyspeak/industry` only** — so the job can publish.
-3. Seed the committed snapshot so week-over-week diffs have a baseline:
+1. Create a Supabase project (Free is enough). **Connect → Session pooler** URI (`aws-0-<region>.pooler.supabase.com:5432`). GitHub runners have no IPv6, so the direct `db.<ref>.supabase.co` host won't work from Actions.
+2. GitHub → skyspeak/finance → Settings → Secrets and variables → Actions:
+   - secrets `DATABASE_URL` (the Session pooler URI), `PUBLISH_TOKEN` (a fine-grained GitHub token with **Contents: read & write on `skyspeak/industry` only**, so the job can publish), `GMAIL_APP_PASSWORD`
+   - optional variables `MAIL_FROM`, `MAIL_TO`, `PUBLIC_URL`
+3. Seed the committed snapshot so week-over-week diffs have a baseline: Actions → Daily job → Run workflow → mode `seed`. (Or copy the old database across; see `docs/MIGRATION.md`.)
+4. The schedule is `0 2 * * 2-6` UTC — Mon–Fri 7pm PT, after the close. Run it once by hand with mode `run`. GitHub can start scheduled runs a few minutes late. The repo is public, so the run logs are public too.
 
-```bash
-railway run python3 job.py --seed
-```
+GitHub turns off scheduled workflows in public repos after 60 days without a commit. The workflow re-enables itself after each scheduled run to prevent that.
 
-4. Confirm the cron: `0 2 * * 2-6` UTC — Mon–Fri 7pm PT, after the close. Set it on the service (Railway ignores `railway.toml`'s cronSchedule). Trigger once by hand with `railway run python3 job.py`.
-
-Locally, with a Railway DATABASE_URL:
+Locally, with the Supabase DATABASE_URL in `.env`:
 
 ```bash
 pip install -r requirements.txt
@@ -124,7 +123,7 @@ pipeline/       The weekly pipeline. Run in the order above.
   strategy.py     Mechanical STRATEGY/INTRO from this week vs last week's ratings
   dates.py        today() / ASOF=YYYY-MM-DD replay
 
-job.py          Railway entrypoint: fetch → score → Postgres → Vercel
+job.py          Daily entrypoint (GitHub Actions): fetch → score → Postgres → Vercel
 db.py           snapshots + ratings schema
 publish.py      Commits public/ to skyspeak/industry (Vercel deploys main)
 
@@ -145,7 +144,7 @@ docs/           METHODOLOGY.md, DATA_SOURCES.md, AGENT.md, CHANGELOG.md
 
 ## Publish the desk (Vercel)
 
-The public desk is [https://ten-themes.vercel.app](https://ten-themes.vercel.app). The map room is [https://ten-themes.vercel.app/map](https://ten-themes.vercel.app/map). The pick backtest is [https://ten-themes.vercel.app/backtest](https://ten-themes.vercel.app/backtest). The site is served from [skyspeak/industry](https://github.com/skyspeak/industry), which Vercel deploys on every push to `main` — don't `vercel --prod` from here, the next push would overwrite it. The Railway job publishes all pages after each successful run. Manual publish:
+The public desk is [https://ten-themes.vercel.app](https://ten-themes.vercel.app). The map room is [https://ten-themes.vercel.app/map](https://ten-themes.vercel.app/map). The pick backtest is [https://ten-themes.vercel.app/backtest](https://ten-themes.vercel.app/backtest). The site is served from [skyspeak/industry](https://github.com/skyspeak/industry), which Vercel deploys on every push to `main` — don't `vercel --prod` from here, the next push would overwrite it. The daily GitHub Actions job publishes all pages after each successful run. Manual publish:
 
 ```bash
 GITHUB_TOKEN=... python3 -c 'from pathlib import Path; from publish import publish_public; publish_public(Path("public"))'

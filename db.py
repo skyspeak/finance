@@ -1,4 +1,5 @@
-"""Postgres snapshot store. Railway injects DATABASE_URL when Postgres is attached."""
+"""Postgres snapshot store (Supabase). DATABASE_URL comes from the environment:
+a GitHub Actions secret in production, .env locally."""
 from __future__ import annotations
 
 import os
@@ -62,14 +63,18 @@ CREATE INDEX IF NOT EXISTS ratings_ticker_asof_idx ON ratings (ticker, asof DESC
 def _dsn() -> str:
     url = os.environ.get("DATABASE_URL")
     if not url:
-        raise SystemExit("DATABASE_URL is required (Railway Postgres).")
+        raise SystemExit("DATABASE_URL is required (Supabase Postgres).")
     if url.startswith("postgres://"):
         url = "postgresql://" + url[len("postgres://") :]
     return url
 
 
 def connect():
-    return psycopg.connect(_dsn(), row_factory=dict_row, autocommit=True)
+    dsn = _dsn()
+    # Supabase's transaction pooler (port 6543) cannot hold prepared statements across
+    # transactions; psycopg prepares after 5 runs of a query unless told not to.
+    prepare = None if ":6543/" in dsn else 5
+    return psycopg.connect(dsn, row_factory=dict_row, autocommit=True, prepare_threshold=prepare)
 
 
 def migrate(conn=None) -> None:

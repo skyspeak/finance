@@ -4,8 +4,9 @@ Three transports, tried in this order:
 
 0. HTTPS relay (MAIL_RELAY_URL + MAIL_RELAY_SECRET): POSTs to the brief app's
    /api/relay-send, which sends via its connected Gmail (MAIL_RELAY_PREFER=gmail,
-   the default) or tries Resend first and falls back to Gmail (MAIL_RELAY_PREFER=resend). Use this on Railway: Railway blocks outbound SMTP on
-   Free/Trial/Hobby plans ("Network is unreachable"), but HTTPS is fine.
+   the default) or tries Resend first and falls back to Gmail (MAIL_RELAY_PREFER=resend).
+   Only needed on a host that blocks outbound SMTP. GitHub Actions does not, so
+   production uses option 1.
 
 1. Gmail SMTP + App Password. GMAIL_APP_PASSWORD is a 16-character
    password generated at https://myaccount.google.com/apppasswords for MAIL_FROM

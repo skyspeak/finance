@@ -46,4 +46,4 @@ echo
 echo "Done. Refreshed JSON is in pipeline/; rendered output in output/ and public/ (Vercel)."
 echo "Remember to rewrite STRATEGY (build_site2.py) and INTRO (build_email2.py) before publishing."
 echo "Publish with: GITHUB_TOKEN=... python3 -c 'from pathlib import Path; from publish import publish_public; publish_public(Path(\"public\"))'"
-echo "Or run the cloud job: DATABASE_URL=... python3 job.py"
+echo "Or run the cloud job: DATABASE_URL=... python3 job.py (production runs it on GitHub Actions)"

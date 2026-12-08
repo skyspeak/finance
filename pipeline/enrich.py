@@ -1,7 +1,7 @@
 """Fundamentals + FINRA short interest -> enrich.json, shortint.json
 
 Yahoo quoteSummary (crumb-gated) is tried first; it works from residential IPs.
-Cloud hosts (Railway) get 429s, so on the first refusal every remaining ticker is
+Cloud hosts (CI runners, datacenter IPs) get 429s, so on the first refusal every remaining ticker is
 built from SEC EDGAR filings (fundamentals.py) + FINRA short interest + this week's
 price. Fields neither source has (forward P/E, PEG, recommendation, estimates,
 float) are carried from last week's enrich_prev.json and listed in row["stale"].
