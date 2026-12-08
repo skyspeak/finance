@@ -105,8 +105,8 @@ def ticket(r):
 </div>"""
 trades = [r for r in rows if r.get("trade")]
 trades.sort(key=lambda r: ({"PICK":0,"NEUTRAL":1,"AVOID":2}[r["rating"]], -r["composite"]))
-OPT_PAUSED = not OPT  # job.py writes {} when the options stage is off
-OPT_SRC = "paused" if OPT_PAUSED else "CBOE delayed"
+OPT_PAUSED = not OPT  # options.py failed or returned nothing (job.py writes {})
+OPT_SRC = "unavailable" if OPT_PAUSED else "CBOE delayed"
 
 # ---------- portfolio
 prow = "".join(f"""<tr><td class="tk">{e(p['ticker'])}<div class="sub">{e((p.get('name') or '')[:24])}</div></td>
@@ -194,8 +194,8 @@ cbody = "".join(f'<tr><td class="cl">{e(a[:26])}</td>' + "".join(
 
 pw = sum(p["weight"] for p in port)
 inv = round(pw, 1)
-PAUSED_SEC = """<section><div class="wrap"><h2>Trade Tickets — paused</h2>
-<p class="lede">No option tickets today. The free CBOE delayed-quote feed these were built from closed in December 2026, and no replacement options data source is wired in yet. Ratings, scores and the rest of the desk are unaffected; tickets come back when a licensed chain source is added.</p>
+PAUSED_SEC = """<section><div class="wrap"><h2>Trade Tickets — options data unavailable</h2>
+<p class="lede">No option tickets today: options data was unavailable for this run. The free CBOE delayed-quote feed these were built from closed in December 2026. Ratings, scores and the rest of the desk are unaffected.</p>
 </div></section>"""
 TICKETS = PAUSED_SEC if OPT_PAUSED else f"""<section><div class="wrap"><h2>Trade Tickets — {len(trades)} defined-risk structures</h2>
 <p class="lede">Built from live CBOE chains and screened for tradability: minimum 100 contracts of open interest, bid above $0.05, and bid-ask inside 30% of mid. Names that failed the screen got no ticket rather than an untradeable one. Every figure below is a real quoted strike.</p>
@@ -370,7 +370,7 @@ th,td{{padding:8px 6px;font-size:11.5px}}section{{padding:30px 0}}}}
 <div class="cols"><div class="note">
 <p><b>Composite scoring.</b> Secular demand 25%, moat against private disruption 20%, valuation versus mean analyst target 20%, analyst momentum 20%, smart-money flow 15%. PICK ≥ 3.70, AVOID &lt; 3.05. Secular is assigned per theme and is the one deliberately judgmental input.</p>
 <p><b>Prices, technicals, fundamentals.</b> Two years of daily closes from CBOE's delayed-quote history as of {asof} (Yahoo when reachable). RSI, moving averages, realized volatility, beta, Sharpe and max drawdown computed locally. Valuation, margins and growth are computed from each company's latest 10-K/10-Q in SEC EDGAR against this week's price (free cash flow is operating cash flow less capex); when Yahoo's key-statistics module is reachable it is used instead. Short interest is FINRA's bi-monthly consolidated report, so it is up to two weeks stale by construction. Forward P/E, PEG, consensus and estimates have no free cloud-reachable source and are carried from the last week Yahoo answered; foreign (IFRS) filers carry all fundamentals.</p>
-<p><b>Options.</b> {'Paused: CBOE closed its free delayed-quote feed in December 2026 and no replacement is wired in yet, so there are no tickets, IV/RV or implied moves. When on, c' if OPT_PAUSED else 'C'}hains from CBOE's delayed-quote feed: real bid, ask, open interest, implied vol and greeks. IV/RV compares at-the-money implied vol on the ~30-day expiry against 30-day realized vol. Implied move is the at-the-money straddle on the first expiry after the earnings date. Expiries are selected by open interest so tickets land on liquid monthlies rather than thin weeklies.</p>
+<p><b>Options.</b> {'Unavailable for this run (CBOE closed its free delayed-quote feed in December 2026), so there are no tickets, IV/RV or implied moves. When available, c' if OPT_PAUSED else 'C'}hains from CBOE's delayed-quote feed: real bid, ask, open interest, implied vol and greeks. IV/RV compares at-the-money implied vol on the ~30-day expiry against 30-day realized vol. Implied move is the at-the-money straddle on the first expiry after the earnings date. Expiries are selected by open interest so tickets land on liquid monthlies rather than thin weeklies.</p>
 </div><div class="note">
 <p><b>13F caveat.</b> Institutional positioning is a 45-day-lagged Q2 2026 snapshot, long US equity only, and was confirmable for 27 of 71 tickers from free sources. It carries the lowest weight in the composite for exactly that reason.</p>
 <p><b>Insider data</b> is Form 4 filing counts and parsed XML from EDGAR; volume conflates open-market sales with grants and 10b5-1 exercises. <b>Activist screen</b> used EDGAR quarterly indexes, since full-text search does not cover filings after December 2024.</p>

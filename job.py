@@ -36,11 +36,11 @@ sys.path.insert(0, str(WORK))
 
 MIN_PRICES = 60
 MIN_TRADES = 8
-# CBOE closed its free delayed-quote JSON in Dec 2026 (cdn-api.cboe.com answers 403 to
-# everyone). Until a licensed options source is wired into options.py, the options stage
-# is off: options.json is written empty, the site and email say tickets are paused, and
-# the MIN_TRADES floor is skipped. Set OPTIONS_SOURCE=cboe to run options.py again.
-OPTIONS_SOURCE = os.environ.get("OPTIONS_SOURCE", "off").strip().lower()
+# Options are optional. CBOE closed its free delayed-quote JSON in Dec 2026 (cdn-api.cboe.com
+# answers 403 to everyone), so options.py may fail or return nothing. Either way the desk
+# still publishes, with "options data unavailable" in place of the trade tickets, and the
+# MIN_TRADES floor only applies when chains actually came back. OPTIONS_SOURCE=off skips it.
+OPTIONS_SOURCE = os.environ.get("OPTIONS_SOURCE", "cboe").strip().lower()
 FETCH = ("prices.py", "enrich.py", "tech.py", "score.py", "options.py", "score2.py")
 MAP = ("macro.py", "sectors.py", "factors.py")
 
@@ -198,9 +198,19 @@ def weekly() -> None:
     asof = None
     try:
         for script in FETCH:
-            if script == "options.py" and OPTIONS_SOURCE == "off":
-                print("==> options.py skipped (OPTIONS_SOURCE=off) — trade tickets paused", flush=True)
-                dump_json(WORK / "options.json", {})  # don't let a staged snapshot's chains through
+            if script == "options.py":
+                # never let a staged snapshot's chains through as today's
+                dump_json(WORK / "options.json", {})
+                if OPTIONS_SOURCE == "off":
+                    print("==> options.py skipped (OPTIONS_SOURCE=off)", flush=True)
+                    continue
+                try:
+                    run_script(script)
+                except SystemExit as e:
+                    print(f"options.py failed ({e}) — publishing without trade tickets", flush=True)
+                    dump_json(WORK / "options.json", {})
+                if not load_json(WORK / "options.json"):
+                    print("options data unavailable — trade tickets skipped", flush=True)
                 continue
             run_script(script)
 
@@ -212,7 +222,7 @@ def weekly() -> None:
         if not data2:
             raise SystemExit("score2.py did not write data2.json")
         trades = sum(1 for r in data2["rows"] if r.get("trade"))
-        if OPTIONS_SOURCE != "off" and trades < MIN_TRADES:
+        if load_json(WORK / "options.json") and trades < MIN_TRADES:
             raise SystemExit(f"only {trades} option tickets (floor {MIN_TRADES}) — expiry selection likely regressed")
 
         if not (WORK / "layers.json").exists() and (DATA / "layers.json").exists():

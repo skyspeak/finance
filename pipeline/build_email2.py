@@ -11,7 +11,7 @@ byT = {r["ticker"]: r for r in rows}
 picks = [r for r in rows if r["rating"] == "PICK"]; avoids = [r for r in rows if r["rating"] == "AVOID"]
 trades = [r for r in rows if r.get("trade")]
 trades.sort(key=lambda r: ({"PICK":0,"NEUTRAL":1,"AVOID":2}[r["rating"]], -r["composite"]))
-OPT_PAUSED = not D.get("options")  # job.py writes {} when the options stage is off
+OPT_PAUSED = not D.get("options")  # options.py failed or returned nothing
 e = lambda s: html.escape(str(s if s is not None else ""))
 M = "'SF Mono',SFMono-Regular,Consolas,monospace"
 def sg(v, d=1):
@@ -139,8 +139,8 @@ STAT = "".join(
                   (len(watch),"Flagged","#e8ecf1"),(D["port_beta"],"Beta","#ffb020")])
 
 TICKETS_HTML = f"""<tr><td style="padding:24px 26px 4px">
-<div style="color:#5b9cff;font-size:10px;letter-spacing:.2em;text-transform:uppercase;font-weight:700;margin-bottom:10px">Trade Tickets — paused</div>
-<div style="font-size:12.5px;color:#7d8a9c;line-height:1.6">No option tickets today: the free CBOE options feed closed and no replacement source is wired in yet. Ratings and scores are unaffected.</div></td></tr>""" if OPT_PAUSED else f"""<tr><td style="padding:24px 26px 4px">
+<div style="color:#5b9cff;font-size:10px;letter-spacing:.2em;text-transform:uppercase;font-weight:700;margin-bottom:10px">Trade Tickets — options data unavailable</div>
+<div style="font-size:12.5px;color:#7d8a9c;line-height:1.6">No option tickets today: options data was unavailable (the free CBOE options feed closed). Ratings and scores are unaffected.</div></td></tr>""" if OPT_PAUSED else f"""<tr><td style="padding:24px 26px 4px">
 <div style="color:#5b9cff;font-size:10px;letter-spacing:.2em;text-transform:uppercase;font-weight:700;margin-bottom:10px">Trade Tickets — {len(trades)} live</div>
 <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">
 <tr><th style="{TH}">Structure</th><th style="{TH};text-align:right">Gain / Loss per lot</th></tr>
@@ -212,6 +212,6 @@ json.dump({"to": "skyspeak@gmail.com",
  "subject": (f"Daily brief {asof} — {_top if len(_top) <= 72 else _top[:72].rsplit(' ', 1)[0] + '…'}" if _top else f"Daily brief {asof}")
             + (f" · Ten Themes: beta {D['port_beta']}" if OPT_PAUSED else f" · Ten Themes: {len(trades)} tickets, beta {D['port_beta']}"),
  "htmlBody": H,
- "textBody": (f"The world today:\n{_world_txt}\n\n" if _world_txt else "") + f"Ten Themes daily, data as of {asof}. {len(picks)} picks / {len(avoids)} avoids. {'Option tickets paused.' if OPT_PAUSED else f'{len(trades)} defined-risk option tickets.'} {len(watch)} names flagged. Book beta {D['port_beta']}, {D['cluster_w']}% in three correlated themes. Dashboard: {LINK}"},
+ "textBody": (f"The world today:\n{_world_txt}\n\n" if _world_txt else "") + f"Ten Themes daily, data as of {asof}. {len(picks)} picks / {len(avoids)} avoids. {'Options data unavailable.' if OPT_PAUSED else f'{len(trades)} defined-risk option tickets.'} {len(watch)} names flagged. Book beta {D['port_beta']}, {D['cluster_w']}% in three correlated themes. Dashboard: {LINK}"},
  open("email2_params.json", "w"))
 print("wrote email2.html", len(H))
