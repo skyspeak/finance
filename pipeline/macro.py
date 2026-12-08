@@ -2,7 +2,7 @@
 
 Sources (all free, no auth):
   - treasury.gov daily par yield curve CSV  (rates; ^TNX on Yahoo is too sparse)
-  - CBOE delayed daily history via market_data (vol, benchmarks, credit, sector/thematic ETFs;
+  - daily history via market_data (Tiingo; indices through SPY / IWM / VIXY) (vol, benchmarks, credit, sector/thematic ETFs;
     Nasdaq 100, dollar, commodities and bitcoin through the ETFs that track them)
 """
 import json, csv, io, time, math, urllib.request, datetime as dt, statistics as st, os
@@ -44,7 +44,7 @@ def treasury(years=None):
 # ---------------------------------------------------------------- Yahoo series
 SERIES = {
     # macro factors
-    "^VIX":     ("VIX",              "vol",       "Equity implied volatility"),
+    "^VIX":     ("VIX (VIXY)",       "vol",       "Equity implied volatility, via the VIXY short-term VIX futures ETF"),
     "DX-Y.NYB": ("Dollar (UUP)",     "fx",        "US dollar index, via the UUP ETF that tracks DXY futures"),
     "CL=F":     ("WTI Crude (USO)",  "commodity", "Front-month crude oil, via the USO ETF"),
     "GC=F":     ("Gold (GLD)",       "commodity", "Gold, via the GLD ETF"),
@@ -54,9 +54,9 @@ SERIES = {
     "LQD":      ("LQD Inv Grade",    "credit",    "Investment-grade corporate bond price"),
     "BTC-USD":  ("Bitcoin (IBIT)",   "crypto",    "Crypto risk appetite, via the IBIT spot bitcoin ETF"),
     # benchmarks
-    "^GSPC":    ("S&P 500",          "benchmark", "Broad market"),
+    "^GSPC":    ("S&P 500 (SPY)",    "benchmark", "Broad market, via the SPY ETF"),
     "^NDX":     ("Nasdaq 100 (QQQ)", "benchmark", "Large-cap growth, via the QQQ ETF"),
-    "^RUT":     ("Russell 2000",     "benchmark", "Small caps"),
+    "^RUT":     ("Russell 2000 (IWM)", "benchmark", "Small caps, via the IWM ETF"),
     # GICS sector SPDRs
     "XLK": ("Technology", "sector", "GICS Information Technology"),
     "XLE": ("Energy", "sector", "GICS Energy"),

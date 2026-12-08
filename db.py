@@ -57,6 +57,13 @@ CREATE TABLE IF NOT EXISTS ratings (
 );
 
 CREATE INDEX IF NOT EXISTS ratings_ticker_asof_idx ON ratings (ticker, asof DESC);
+
+-- small key/value blobs that outlive a snapshot (e.g. the Tiingo price store)
+CREATE TABLE IF NOT EXISTS kv (
+  key        text PRIMARY KEY,
+  value      jsonb NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
 """
 
 
@@ -134,6 +141,33 @@ def previous_ratings(asof: date, conn=None) -> dict[str, dict]:
             (asof,),
         ).fetchall()
         return {r["ticker"]: {"rating": r["rating"], "composite": float(r["composite"] or 0)} for r in rows}
+    finally:
+        if own:
+            conn.close()
+
+
+def get_kv(key: str, conn=None):
+    own = conn is None
+    if own:
+        conn = connect()
+    try:
+        row = conn.execute("SELECT value FROM kv WHERE key = %s", (key,)).fetchone()
+        return row["value"] if row else None
+    finally:
+        if own:
+            conn.close()
+
+
+def set_kv(key: str, value: Any, conn=None) -> None:
+    own = conn is None
+    if own:
+        conn = connect()
+    try:
+        conn.execute(
+            "INSERT INTO kv (key, value, updated_at) VALUES (%s, %s, now()) "
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+            (key, Jsonb(value)),
+        )
     finally:
         if own:
             conn.close()

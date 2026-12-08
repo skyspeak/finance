@@ -90,6 +90,26 @@ def stage_research_from_snapshot(snap: dict) -> str:
     return rasof_s
 
 
+def load_price_store() -> None:
+    """Tiingo price history lives in Postgres between runs (market_data.py reads the file)."""
+    from db import get_kv
+    store = get_kv("price_store")
+    if store:
+        dump_json(WORK / "price_store.json", store)
+        print(f"loaded price store: {len(store.get('syms') or {})} symbols", flush=True)
+
+
+def save_price_store() -> None:
+    from db import set_kv
+    store = load_json(WORK / "price_store.json")
+    if store:
+        try:
+            set_kv("price_store", store)
+            print(f"saved price store: {len(store.get('syms') or {})} symbols", flush=True)
+        except Exception:
+            traceback.print_exc()
+
+
 def stage_prev(snap: dict | None) -> None:
     """Last good prices/enrich/sectors as *_prev.json: the fallback when a source refuses
     this week (fields carried from here are marked stale)."""
@@ -191,6 +211,7 @@ def weekly() -> None:
         d2 = load_json(WORK / "data2.json") or {}
         research_asof = str(d2.get("asof") or date.today())
     stage_prev(prev)
+    load_price_store()
 
     public_url = os.environ.get("PUBLIC_URL", "https://ten-themes.vercel.app")
     (WORK / "link.txt").write_text(public_url.strip() + "\n")
@@ -229,6 +250,7 @@ def weekly() -> None:
             shutil.copy(DATA / "layers.json", WORK / "layers.json")
         for script in MAP:
             run_script(script)
+        save_price_store()
 
         mac = load_json(WORK / "macro.json") or {}
         if len((mac.get("series") or {})) < 8:
@@ -280,6 +302,7 @@ def weekly() -> None:
             print("GITHUB_TOKEN unset — skipped publish; HTML is in public/", flush=True)
     except (Exception, SystemExit) as err:  # SystemExit: the MIN_PRICES / MIN_TRADES / macro guards
         traceback.print_exc()
+        save_price_store()  # keep backfill progress even when a guard fails
         fail_asof = asof or date.today()
         try:
             save_snapshot(asof=fail_asof, status="failed", error=str(err)[:2000], blobs=collect_blobs())

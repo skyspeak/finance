@@ -28,7 +28,9 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # The first run backfills ~105 Tiingo histories at 45/hour, so it can take ~2.5h;
+    # daily runs after that make one bulk call plus a few re-pulls.
+    timeout-minutes: 200
     env:
       # Supabase Session pooler URI (pooler.supabase.com:5432). Runners have no IPv6,
       # so the direct db.<ref>.supabase.co host does not resolve here.
@@ -40,6 +42,9 @@ jobs:
       MAIL_TO: ${{ vars.MAIL_TO }}
       PUBLIC_URL: ${{ vars.PUBLIC_URL || 'https://ten-themes.vercel.app' }}
       ASOF: ${{ inputs.asof }}
+      # Free Tiingo key (tiingo.com): daily price history now that CBOE's free feed is closed.
+      TIINGO_API_KEY: ${{ secrets.TIINGO_API_KEY }}
+      TIINGO_WAIT: "1"
       PYTHONUNBUFFERED: "1"
     steps:
       - uses: actions/checkout@v4
