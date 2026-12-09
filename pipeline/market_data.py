@@ -4,9 +4,15 @@ Yahoo rate-limits datacenter IPs (cloud hosts get 429 on every call), so the cha
 callers (prices.py, tech.py, macro.py) go through daily_chart() instead:
 
   1. CHART_CACHE file, if set (unchanged behaviour for replays)
-  2. CBOE delayed-quotes historical OHLCV (stocks, ETFs, _SPX/_VIX/_RUT) plus the
-     latest CBOE quote for the most recent close
+  2. Tiingo end-of-day prices (needs TIINGO_API_KEY), kept in a local price store
+     (price_store.json, persisted to Postgres by job.py) so daily runs stay inside
+     the free plan's 50 requests/hour: one bulk IEX call appends the latest bar for
+     every stored symbol, and a few symbols per run get re-pulled from the official
+     EOD feed (which also backfills new symbols).
   3. Yahoo, one quick attempt — still works from residential IPs
+
+CBOE's free delayed-quote JSON closed in Dec 2026 (cdn-api.cboe.com answers 403 to
+everyone); _cboe() is kept for winner.py but is no longer in the chain.
 
 Symbols keep their Yahoo spelling everywhere downstream; PROXY maps the index,
 futures, FX and crypto symbols CBOE doesn't carry to the ETF that tracks them
@@ -28,6 +34,17 @@ YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/{s}?range={rng}&inter
 
 CBOE_INDEX = {"^GSPC": "_SPX", "^VIX": "_VIX", "^RUT": "_RUT"}
 PROXY = {"^NDX": "QQQ", "CL=F": "USO", "BTC-USD": "IBIT", "GC=F": "GLD", "HG=F": "CPER", "DX-Y.NYB": "UUP"}
+# Tiingo carries no indices: trade the tracking ETF instead (labels in macro.py say so).
+TIINGO_PROXY = {**PROXY, "^GSPC": "SPY", "^RUT": "IWM", "^VIX": "VIXY"}
+
+TIINGO_KEY = os.environ.get("TIINGO_API_KEY", "").strip()
+TIINGO_EOD = "https://api.tiingo.com/tiingo/daily/{s}/prices?startDate={start}&token={k}"
+TIINGO_IEX = "https://api.tiingo.com/iex/?tickers={syms}&token={k}"
+STORE_PATH = os.environ.get("PRICE_STORE", "price_store.json")
+HOUR_CAP = int(os.environ.get("TIINGO_HOURLY", "45"))  # free plan: 50/hour, keep headroom
+REFRESH_PER_RUN = int(os.environ.get("TIINGO_REFRESH", "15"))  # official-EOD re-pulls of IEX-patched symbols
+# Waiting for the next hourly window is fine on Actions (first backfill); locally, fail fast.
+WAIT_OK = os.environ.get("TIINGO_WAIT", "") == "1"
 
 # CBOE 429s after ~50 back-to-back calls: space calls out and back off hard on 429.
 MIN_GAP = float(os.environ.get("CBOE_MIN_GAP", "0.6"))
@@ -124,6 +141,133 @@ def _cboe(sym: str, rng_days: int) -> dict:
     return _shape(sym, rows, rng_days)
 
 
+# ---------------------------------------------------------------- Tiingo + price store
+_store: dict | None = None
+
+
+def _load_store() -> dict:
+    global _store
+    if _store is None:
+        try:
+            _store = json.load(open(STORE_PATH))
+        except (OSError, ValueError):
+            _store = {}
+        _store.setdefault("syms", {})
+        _store.setdefault("calls", [])
+    return _store
+
+
+def _save_store() -> None:
+    tmp = STORE_PATH + ".tmp"
+    json.dump(_store, open(tmp, "w"))
+    os.replace(tmp, STORE_PATH)
+
+
+def target_day(now: dt.datetime | None = None) -> str:
+    """Latest US session whose close should be published: today after ~18:00 ET, else the
+    previous weekday. Holidays just mean the newest bar is older; see 'chk' below."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    et = now - dt.timedelta(hours=5)  # EST; in EDT this is an hour early, which is harmless
+    d = et.date() if et.hour >= 18 else et.date() - dt.timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= dt.timedelta(days=1)
+    return d.isoformat()
+
+
+def _tiingo_get(url: str):
+    """One Tiingo call, under the hourly cap shared by every process via the store."""
+    st = _load_store()
+    now = time.time()
+    st["calls"] = [t for t in st["calls"] if now - t < 3600]
+    if len(st["calls"]) >= HOUR_CAP:
+        wait = 3600 - (now - min(st["calls"])) + 5
+        if not WAIT_OK:
+            raise RuntimeError(f"tiingo hourly budget used ({len(st['calls'])}/{HOUR_CAP})")
+        print(f"  tiingo: hourly budget used, waiting {wait/60:.0f} min", flush=True)
+        time.sleep(wait)
+        st["calls"] = [t for t in st["calls"] if time.time() - t < 3600]
+    st["calls"].append(time.time())
+    _save_store()
+    req = urllib.request.Request(url, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=40) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        # don't leak the token into logs
+        raise RuntimeError(f"tiingo HTTP {e.code}") from None
+
+
+def _iex_patch(day: str) -> None:
+    """One bulk call: append the latest IEX bar to every stored symbol behind `day`."""
+    st = _load_store()
+    if st.get("iex_day") == dt.date.today().isoformat():
+        return
+    st["iex_day"] = dt.date.today().isoformat()
+    behind = sorted(t for t, v in st["syms"].items() if v["rows"] and v["rows"][-1][0] < day)
+    if not behind:
+        _save_store(); return
+    try:
+        quotes = _tiingo_get(TIINGO_IEX.format(syms=",".join(behind), k=TIINGO_KEY))
+    except Exception as e:
+        print(f"  tiingo iex batch failed: {e}", flush=True); _save_store(); return
+    n = 0
+    for q in quotes or []:
+        t = (q.get("ticker") or "").upper()
+        rec = st["syms"].get(t)
+        px = _num(q.get("tngoLast")) or _num(q.get("last"))
+        qd = (q.get("timestamp") or "")[:10]
+        if not rec or not px or not qd or qd <= rec["rows"][-1][0]:
+            continue
+        # IEX volume is one venue's, not consolidated: leave it blank until the EOD re-pull.
+        rec["rows"].append([qd, px, _num(q.get("high")), _num(q.get("low")), None])
+        rec["iex"] = True
+        n += 1
+    print(f"  tiingo iex batch: {n}/{len(behind)} symbols patched to {day}", flush=True)
+    _save_store()
+
+
+def _tiingo_eod(t: str, start: str) -> list:
+    data = _tiingo_get(TIINGO_EOD.format(s=t.lower(), start=start, k=TIINGO_KEY))
+    # adjusted series: splits/dividends are back-applied, like CBOE's split-adjusted history
+    return [[d["date"][:10], _num(d.get("adjClose")), _num(d.get("adjHigh")), _num(d.get("adjLow")),
+             _num(d.get("adjVolume"))] for d in data or [] if _num(d.get("adjClose"))]
+
+
+def _tiingo(sym: str, rng_days: int) -> dict:
+    t = TIINGO_PROXY.get(sym, sym).replace(".", "-").upper()
+    st = _load_store()
+    day, today = target_day(), dt.date.today().isoformat()
+    rec = st["syms"].get(t)
+    fresh = lambda r: r and r["rows"] and (r["rows"][-1][0] >= day or r.get("chk") == today)
+    if rec and not fresh(rec):
+        _iex_patch(day)
+    want_start = (dt.date.today() - dt.timedelta(days=max(rng_days, 730) + 7)).isoformat()
+    have_from = (dt.date.fromisoformat(want_start) + dt.timedelta(days=10)).isoformat()  # weekends/holidays
+    need_full = not rec or not rec["rows"] or rec["rows"][0][0] > have_from
+    refreshed = st.setdefault("refreshed", {}).get(today, 0)
+    need_eod = need_full or not fresh(rec) or (rec.get("iex") and refreshed < REFRESH_PER_RUN)
+    if need_eod:
+        try:
+            if need_full:
+                start, base = want_start, []
+            else:
+                # from the first IEX-patched bar (no volume), so official closes replace them
+                patched = [r[0] for r in rec["rows"] if r[4] is None]
+                start, base = (min(patched) if patched else rec["rows"][-1][0]), rec["rows"]
+                if rec.get("iex") and fresh(rec):
+                    st["refreshed"] = {today: refreshed + 1}
+            by = {r[0]: r for r in base}
+            by.update({r[0]: r for r in _tiingo_eod(t, start)})
+            rows = sorted(by.values())
+            rec = st["syms"][t] = {"rows": rows, "chk": today, "iex": any(r[4] is None for r in rows[-30:])}
+            _save_store()
+        except Exception as e:
+            if not rec or not rec["rows"]:
+                raise
+            print(f"  tiingo {t}: EOD pull failed ({e}); using stored rows to {rec['rows'][-1][0]}", flush=True)
+    return _shape(sym, [tuple(r) for r in rec["rows"]], rng_days)
+
+
 def _yahoo(sym: str, rng: str) -> dict:
     return json.loads(_get(YAHOO.format(s=sym, rng=rng), timeout=20, tries=1))["chart"]["result"][0]
 
@@ -139,12 +283,14 @@ def daily_chart(sym: str, rng: str = "2y") -> dict:
         SOURCES[sym] = blob["source"]
         return blob["chart"]
     rng_days = int(rng[:-1]) * 365 if rng.endswith("y") else int(rng[:-2]) * 31 if rng.endswith("mo") else 730
-    chain = [("cboe", lambda: _cboe(sym, rng_days)), ("yahoo", lambda: _yahoo(sym, rng))]
+    chain = [("yahoo", lambda: _yahoo(sym, rng))]
+    if TIINGO_KEY:
+        chain.insert(0, ("tiingo", lambda: _tiingo(sym, rng_days)))
     errors = []
     for name, fn in chain:
         try:
             out = fn()
-            SOURCES[sym] = name if sym not in PROXY or name != "cboe" else f"cboe:{PROXY[sym]}"
+            SOURCES[sym] = f"tiingo:{TIINGO_PROXY[sym]}" if name == "tiingo" and sym in TIINGO_PROXY else name
             os.makedirs(DAY_CACHE, exist_ok=True)
             json.dump({"source": SOURCES[sym], "chart": out}, open(cached, "w"))
             return out

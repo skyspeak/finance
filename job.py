@@ -36,6 +36,11 @@ sys.path.insert(0, str(WORK))
 
 MIN_PRICES = 60
 MIN_TRADES = 8
+# Options are optional. CBOE closed its free delayed-quote JSON in Dec 2026 (cdn-api.cboe.com
+# answers 403 to everyone), so options.py may fail or return nothing. Either way the desk
+# still publishes, with "options data unavailable" in place of the trade tickets, and the
+# MIN_TRADES floor only applies when chains actually came back. OPTIONS_SOURCE=off skips it.
+OPTIONS_SOURCE = os.environ.get("OPTIONS_SOURCE", "cboe").strip().lower()
 FETCH = ("prices.py", "enrich.py", "tech.py", "score.py", "options.py", "score2.py")
 MAP = ("macro.py", "sectors.py", "factors.py")
 
@@ -83,6 +88,26 @@ def stage_research_from_snapshot(snap: dict) -> str:
     rasof_s = rasof.isoformat() if hasattr(rasof, "isoformat") else str(rasof)[:10]
     print(f"carried research from snapshot asof {snap.get('asof')} (research_asof {rasof_s})", flush=True)
     return rasof_s
+
+
+def load_price_store() -> None:
+    """Tiingo price history lives in Postgres between runs (market_data.py reads the file)."""
+    from db import get_kv
+    store = get_kv("price_store")
+    if store:
+        dump_json(WORK / "price_store.json", store)
+        print(f"loaded price store: {len(store.get('syms') or {})} symbols", flush=True)
+
+
+def save_price_store() -> None:
+    from db import set_kv
+    store = load_json(WORK / "price_store.json")
+    if store:
+        try:
+            set_kv("price_store", store)
+            print(f"saved price store: {len(store.get('syms') or {})} symbols", flush=True)
+        except Exception:
+            traceback.print_exc()
 
 
 def stage_prev(snap: dict | None) -> None:
@@ -186,6 +211,7 @@ def weekly() -> None:
         d2 = load_json(WORK / "data2.json") or {}
         research_asof = str(d2.get("asof") or date.today())
     stage_prev(prev)
+    load_price_store()
 
     public_url = os.environ.get("PUBLIC_URL", "https://ten-themes.vercel.app")
     (WORK / "link.txt").write_text(public_url.strip() + "\n")
@@ -193,6 +219,20 @@ def weekly() -> None:
     asof = None
     try:
         for script in FETCH:
+            if script == "options.py":
+                # never let a staged snapshot's chains through as today's
+                dump_json(WORK / "options.json", {})
+                if OPTIONS_SOURCE == "off":
+                    print("==> options.py skipped (OPTIONS_SOURCE=off)", flush=True)
+                    continue
+                try:
+                    run_script(script)
+                except SystemExit as e:
+                    print(f"options.py failed ({e}) — publishing without trade tickets", flush=True)
+                    dump_json(WORK / "options.json", {})
+                if not load_json(WORK / "options.json"):
+                    print("options data unavailable — trade tickets skipped", flush=True)
+                continue
             run_script(script)
 
         prices = load_json(WORK / "prices.json") or {}
@@ -203,13 +243,14 @@ def weekly() -> None:
         if not data2:
             raise SystemExit("score2.py did not write data2.json")
         trades = sum(1 for r in data2["rows"] if r.get("trade"))
-        if trades < MIN_TRADES:
+        if load_json(WORK / "options.json") and trades < MIN_TRADES:
             raise SystemExit(f"only {trades} option tickets (floor {MIN_TRADES}) — expiry selection likely regressed")
 
         if not (WORK / "layers.json").exists() and (DATA / "layers.json").exists():
             shutil.copy(DATA / "layers.json", WORK / "layers.json")
         for script in MAP:
             run_script(script)
+        save_price_store()
 
         mac = load_json(WORK / "macro.json") or {}
         if len((mac.get("series") or {})) < 8:
@@ -261,6 +302,7 @@ def weekly() -> None:
             print("GITHUB_TOKEN unset — skipped publish; HTML is in public/", flush=True)
     except (Exception, SystemExit) as err:  # SystemExit: the MIN_PRICES / MIN_TRADES / macro guards
         traceback.print_exc()
+        save_price_store()  # keep backfill progress even when a guard fails
         fail_asof = asof or date.today()
         try:
             save_snapshot(asof=fail_asof, status="failed", error=str(err)[:2000], blobs=collect_blobs())
@@ -312,12 +354,34 @@ def alert_failure(err: BaseException) -> None:
         traceback.print_exc()
 
 
+def backfill() -> None:
+    """Fill the Tiingo price store (prices, tech, macro symbols) without scoring,
+    publishing or mailing. Safe to re-run; each run continues where the last stopped."""
+    from db import migrate
+    migrate()
+    stage_from_data()
+    stage_prev(None)
+    load_price_store()
+    try:
+        for script in ("prices.py", "tech.py", "macro.py"):
+            run_script(script)
+    finally:
+        save_price_store()
+    prices = load_json(WORK / "prices.json") or {}
+    stale = sum(1 for v in prices.values() if isinstance(v, dict) and v.get("stale"))
+    mac = load_json(WORK / "macro.json") or {}
+    print(f"backfill: prices {len(prices)} ({stale} stale) | macro series {len(mac.get('series') or {})}", flush=True)
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description="Ten Themes daily job")
     p.add_argument("--seed", action="store_true", help="load data/ into Postgres, do not fetch")
+    p.add_argument("--backfill", action="store_true", help="fill the Tiingo price store only; no publish or email")
     args = p.parse_args()
     if args.seed:
         seed()
+    elif args.backfill:
+        backfill()
     else:
         weekly()
 
