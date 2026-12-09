@@ -8,11 +8,11 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "run = full fetch + publish + email; seed = load data/ into Postgres only; mailtest = send a test email"
+        description: "run = full fetch + publish + email; backfill = fill the Tiingo price store only (no publish/email); seed = load data/ into Postgres only; mailtest = send a test email"
         required: true
         default: run
         type: choice
-        options: [run, seed, mailtest]
+        options: [run, backfill, seed, mailtest]
       asof:
         description: "Optional replay date (YYYY-MM-DD)"
         required: false
@@ -59,6 +59,10 @@ jobs:
       - name: Seed
         if: inputs.mode == 'seed'
         run: python3 job.py --seed
+
+      - name: Price backfill
+        if: inputs.mode == 'backfill'
+        run: python3 job.py --backfill
 
       - name: Mail test
         if: inputs.mode == 'mailtest'

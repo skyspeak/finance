@@ -354,12 +354,34 @@ def alert_failure(err: BaseException) -> None:
         traceback.print_exc()
 
 
+def backfill() -> None:
+    """Fill the Tiingo price store (prices, tech, macro symbols) without scoring,
+    publishing or mailing. Safe to re-run; each run continues where the last stopped."""
+    from db import migrate
+    migrate()
+    stage_from_data()
+    stage_prev(None)
+    load_price_store()
+    try:
+        for script in ("prices.py", "tech.py", "macro.py"):
+            run_script(script)
+    finally:
+        save_price_store()
+    prices = load_json(WORK / "prices.json") or {}
+    stale = sum(1 for v in prices.values() if isinstance(v, dict) and v.get("stale"))
+    mac = load_json(WORK / "macro.json") or {}
+    print(f"backfill: prices {len(prices)} ({stale} stale) | macro series {len(mac.get('series') or {})}", flush=True)
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description="Ten Themes daily job")
     p.add_argument("--seed", action="store_true", help="load data/ into Postgres, do not fetch")
+    p.add_argument("--backfill", action="store_true", help="fill the Tiingo price store only; no publish or email")
     args = p.parse_args()
     if args.seed:
         seed()
+    elif args.backfill:
+        backfill()
     else:
         weekly()
 
